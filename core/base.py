@@ -4,7 +4,6 @@ from typing import List, Tuple
 
 
 class BaseIndex(ABC):
-
     @abstractmethod
     def add(self, vector: np.ndarray, doc_id: int) -> None: ...
 

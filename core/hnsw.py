@@ -149,58 +149,6 @@ class HNSWIndex(BaseIndex):
             self._graph.max_layer = level
             self._graph.entry_point = node_id
 
-    # def add_batch(self, vectors: np.ndarray, doc_ids: List[int]) -> None:
-    #     if vectors.ndim != 2 or vectors.shape[1] != self.dim:
-    #         raise ValueError(f"Expected (n, {self.dim}) array, got {vectors.shape}")
-
-    #     n = len(doc_ids)
-    #     if n == 0:
-    #         return
-
-    #     start = 0
-
-    #     if self._graph.entry_point == -1:
-    #         self.add(vectors[0].astype(np.float32), doc_ids[0])
-    #         start = 1
-
-    #     if start >= n:
-    #         return
-
-    #     remaining_vecs = vectors[start:]
-    #     remaining_ids = doc_ids[start:]
-    #     n = len(remaining_ids)
-
-    #     self._grow_if_needed(n)
-
-    #     node_ids = list(range(self._next_id, self._next_id + n))
-    #     self._next_id += n
-
-    #     for i, (node_id, doc_id) in enumerate(zip(node_ids, remaining_ids)):
-    #         self._id_map[node_id] = doc_id
-    #         row = self._size + i
-    #         self._matrix[row] = remaining_vecs[i].astype(np.float32)
-    #         self._node_to_row_arr[row] = row
-
-    #     self._size += n
-
-    #     levels = [self._random_level() for _ in range(n)]
-
-    #     self._graph.ensure_locks(self._next_id + 1024)
-    #     for node_id, level in zip(node_ids, levels):
-    #         for lc in range(level + 1):
-    #             self._graph.ensure_layer(lc, node_id + 1)
-
-    #     self._graph.insert_batch(
-    #         self._matrix[:self._size],
-    #         self._node_to_row_arr[:self._size],
-    #         node_ids,
-    #         levels,
-    #         self.M,
-    #         self.M_max0,
-    #         self.ef_construction,
-    #         self.n_threads,
-    #     )
-    #
     def add_batch(self, vectors: np.ndarray, doc_ids: List[int]) -> None:
         if vectors.ndim != 2 or vectors.shape[1] != self.dim:
             raise ValueError(f"Expected (n, {self.dim}) array, got {vectors.shape}")
