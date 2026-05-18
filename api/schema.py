@@ -9,6 +9,7 @@ class SearchResultType:
 
 @strawberry.type
 class IndexStatsType:
+    name: str
     vectors: int
     dim: int
     M: int

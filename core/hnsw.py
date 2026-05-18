@@ -2,7 +2,7 @@ import os
 import sys
 import math
 import random
-from typing import Dict, List, Tuple
+from typing import Dict, List, Set, Tuple
 
 import numpy as np
 
@@ -36,6 +36,8 @@ class HNSWIndex(BaseIndex):
         self.ml = 1 / math.log(M)
 
         self._id_map: Dict[int, int] = {}
+        self._doc_to_node: Dict[int, int] = {}
+        self._deleted: Set[int] = set()
         self._next_id: int = 0
 
         self._capacity = 1000
@@ -88,6 +90,15 @@ class HNSWIndex(BaseIndex):
         )
         return result.tolist()
 
+    def _find_valid_entry_point(self) -> int:
+        ep = self._graph.entry_point
+        if ep not in self._deleted:
+            return ep
+        for node_id in self._id_map:
+            if node_id not in self._deleted:
+                return node_id
+        return -1
+
     def add(self, vector: np.ndarray, doc_id: int) -> None:
         if vector.shape != (self.dim,):
             raise ValueError(f"Expected vector ({self.dim},), got {vector.shape}")
@@ -97,6 +108,7 @@ class HNSWIndex(BaseIndex):
         v = vector.astype(np.float32)
 
         self._id_map[node_id] = doc_id
+        self._doc_to_node[doc_id] = node_id
         self._grow_if_needed()
 
         row = self._size
@@ -152,29 +164,81 @@ class HNSWIndex(BaseIndex):
     def add_batch(self, vectors: np.ndarray, doc_ids: List[int]) -> None:
         if vectors.ndim != 2 or vectors.shape[1] != self.dim:
             raise ValueError(f"Expected (n, {self.dim}) array, got {vectors.shape}")
-
         for i, doc_id in enumerate(doc_ids):
             self.add(vectors[i].astype(np.float32), doc_id)
+
+    def delete(self, doc_id: int) -> bool:
+        if doc_id not in self._doc_to_node:
+            return False
+        node_id = self._doc_to_node[doc_id]
+        self._deleted.add(node_id)
+        return True
+
+    def rebuild(self) -> None:
+        if not self._deleted:
+            return
+
+        alive_nodes = [
+            node_id for node_id in self._id_map
+            if node_id not in self._deleted
+        ]
+
+        vectors = np.array([self._vec(nid) for nid in alive_nodes], dtype=np.float32)
+        doc_ids = [self._id_map[nid] for nid in alive_nodes]
+
+        self._id_map.clear()
+        self._doc_to_node.clear()
+        self._deleted.clear()
+        self._next_id = 0
+        self._size = 0
+        self._capacity = max(1000, len(alive_nodes) + 1)
+        self._matrix = np.empty((self._capacity, self.dim), dtype=np.float32)
+        self._node_to_row_arr = np.empty(self._capacity, dtype=np.int32)
+        self._graph = distance_cpp.HNSWGraph()
+
+        if vectors.shape[0] > 0:
+            self.add_batch(vectors, doc_ids)
+
+    @property
+    def deleted_count(self) -> int:
+        return len(self._deleted)
 
     def search(self, query: np.ndarray, k: int) -> List[Tuple[int, float]]:
         if self._graph.entry_point == -1:
             return []
 
-        current_ep = self._graph.entry_point
+        ep = self._find_valid_entry_point()
+        if ep == -1:
+            return []
+
+        current_ep = ep
         query = query.astype(np.float32)
 
         for lc in range(self._graph.max_layer, 0, -1):
             found = self._search_layer(query, current_ep, ef=1, lc=lc)
+            found = [(d, n) for d, n in found if n not in self._deleted]
+            if not found:
+                break
             current_ep = found[0][1]
 
-        found = self._search_layer(
-            query, current_ep, ef=max(k * 2, self.ef_search), lc=0
-        )
+        ef = max(k * 2, self.ef_search)
+        if self._deleted:
+            ef = max(ef, k + len(self._deleted))
 
-        return [(self._id_map[node_id], 1.0 - dist) for dist, node_id in found[:k]]
+        found = self._search_layer(query, current_ep, ef=ef, lc=0)
+
+        results = []
+        for dist, node_id in found:
+            if node_id in self._deleted:
+                continue
+            results.append((self._id_map[node_id], 1.0 - dist))
+            if len(results) == k:
+                break
+
+        return results
 
     def __len__(self) -> int:
-        return self._size
+        return self._size - len(self._deleted)
 
     def save(self, path: str) -> None:
         from storage.serializer import HNSWSerializer
@@ -187,6 +251,7 @@ class HNSWIndex(BaseIndex):
 
     def __repr__(self) -> str:
         return (
-            f"HNSWIndex(dim={self.dim}, vectors={self._size}, "
-            f"M={self.M}, layers={self._graph.max_layer + 1})"
+            f"HNSWIndex(dim={self.dim}, vectors={len(self)}, "
+            f"deleted={self.deleted_count}, M={self.M}, "
+            f"layers={self._graph.max_layer + 1})"
         )

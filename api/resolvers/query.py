@@ -1,32 +1,41 @@
-from typing import List, Annotated
+from typing import List
 import strawberry
 from strawberry.types import Info
 
 from api.schema import SearchResultType, IndexStatsType
 from api.context import AppContext
-from services.index_service import IndexNotInitializedError, DimensionMismatchError
+from services.index_service import IndexNotFoundError, DimensionMismatchError
 
 
 @strawberry.type
 class Query:
     @strawberry.field
-    def search(self, info: Info[AppContext, None], vector: List[float], k: int = 10, ) -> List[SearchResultType]:
+    def search(
+        self,
+        info: Info[AppContext, None],
+        name: str,
+        vector: List[float],
+        k: int = 10,
+    ) -> List[SearchResultType]:
         try:
-            results = info.context.index_service.search(vector, k=k)
+            results = info.context.index_service.search(name, vector, k=k)
             return [
                 SearchResultType(doc_id=r.doc_id, score=r.score)
                 for r in results
             ]
-        except IndexNotInitializedError as e:
-            raise ValueError(str(e))
-        except DimensionMismatchError as e:
+        except (IndexNotFoundError, DimensionMismatchError) as e:
             raise ValueError(str(e))
 
     @strawberry.field
-    def stats(self, info: Info[AppContext, None]) -> IndexStatsType:
+    def stats(
+        self,
+        info: Info[AppContext, None],
+        name: str,
+    ) -> IndexStatsType:
         try:
-            s = info.context.index_service.get_stats()
+            s = info.context.index_service.get_stats(name)
             return IndexStatsType(
+                name=s.name,
                 vectors=s.vectors,
                 dim=s.dim,
                 M=s.M,
@@ -34,9 +43,13 @@ class Query:
                 ef_search=s.ef_search,
                 layers=s.layers,
             )
-        except IndexNotInitializedError as e:
+        except IndexNotFoundError as e:
             raise ValueError(str(e))
 
     @strawberry.field
-    def is_initialized(self, info: Info[AppContext, None]) -> bool:
-        return info.context.index_service.is_initialized
+    def list_indexes(self, info: Info[AppContext, None]) -> List[str]:
+        return info.context.index_service.list_indexes()
+
+    @strawberry.field
+    def is_initialized(self, info: Info[AppContext, None], name: str) -> bool:
+        return info.context.index_service.is_initialized(name)
